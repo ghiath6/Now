@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Now</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:480px;background:#14101f;color:#fff;font-family:system-ui,sans-serif;padding:12px 12px 80px}
+input,button{font:inherit;width:100%;padding:11px;border-radius:12px;border:1px solid #5b5176;background:#241d38;color:#fff;margin-top:8px}
+.go{background:#ff4d8d;color:#1d0611;border:0}
+article{margin-bottom:24px;border-bottom:1px solid #3a3155;padding-bottom:12px}
+video{width:100%;max-height:70vh;background:#000;border-radius:16px}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;gap:6px;padding:8px;background:#14101f;max-width:480px;margin:auto}
+#msg{color:#ffd54a;min-height:1.5em}
+</style>
+</head>
+<body>
+<h1>Now</h1>
+<div id="msg"></div>
+<div id="app"></div>
+<nav><button id="nf">الرئيسية</button><button id="nu">رفع فيديو</button><button id="na">حسابي</button></nav>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+const db=supabase.createClient('https://ycqrifbpsojqmnraczhf.supabase.co','sb_publishable_kijRAHB5ivK9DPETDKtvDQ_nuTFE5Ez');
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const say=t=>$('msg').textContent=t||'';
+let user=null;
+
+async function feed(){
+say('جارٍ التحميل…');
+const {data,error}=await db.from('videos').select('id,title,path,likes(user_id),comments(id,body)').order('created_at',{ascending:false}).limit(20);
+if(error)return say('خطأ: '+error.message);
+say();
+$('app').innerHTML=data.map(v=>{const mine=v.likes.some(l=>l.user_id===user?.id);return `<article><h3>${esc(v.title)}</h3><video controls playsinline preload="metadata" src="${esc(db.storage.from('videos').getPublicUrl(v.path).data.publicUrl)}"></video>
+<button onclick="like('${v.id}',${mine})">${mine?'أعجبني ✓':'إعجاب'} ${v.likes.length}</button><button onclick="report('${v.id}')">إبلاغ</button>
+${v.comments.map(c=>`<p>${esc(c.body)}</p>`).join('')}<input maxlength="300" placeholder="اكتب تعليقاً ثم اضغط إدخال" onchange="comment('${v.id}',this.value)"></article>`}).join('')||'<p>لا توجد فيديوهات بعد.</p>';
+}
+function need(){if(user)return false;account();say('سجّل الدخول أولاً');return true}
+async function done(q,ok){const {error}=await q;if(error)return say('خطأ: '+error.message);await feed();say(ok)}
+function like(id,on){if(need())return;done(on?db.from('likes').delete().match({video_id:id,user_id:user.id}):db.from('likes').insert({video_id:id}))}
+function comment(id,body){body=body.trim();if(!body||need())return;done(db.from('comments').insert({video_id:id,body}))}
+async function report(id){if(need())return;const {error}=await db.from('reports').insert({video_id:id});say(error?'خطأ: '+error.message:'وصل البلاغ')}
+
+function upload(){
+if(need())return;say();
+$('app').innerHTML='<h2>رفع فيديو</h2><p>MP4 أو WebM، أقل من 20 ميغا. ممنوع المحتوى الإباحي أو العنيف أو المسيء.</p><input id="t" maxlength="100" placeholder="عنوان الفيديو"><input id="f" type="file" accept="video/mp4,video/webm"><button class="go" id="up">نشر للجميع</button>';
+$('up').onclick=async()=>{
+const f=$('f').files[0],title=$('t').value.trim();
+if(!f||!title)return say('اكتب العنوان واختر الفيديو');
+if(f.size>20971520)return say('الفيديو أكبر من 20 ميغا');
+$('up').disabled=true;say('جارٍ الرفع…');
+const path=user.id+'/'+Date.now()+(f.type==='video/webm'?'.webm':'.mp4');
+let {error}=await db.storage.from('videos').upload(path,f);
+if(!error)({error}=await db.from('videos').insert({title,path}));
+if(error){$('up').disabled=false;return say('خطأ: '+error.message)}
+await feed();say('تم النشر');
+};
+}
+function account(){
+say();
+if(user){$('app').innerHTML=`<p>أنت داخل بـ ${esc(user.email)}</p><button id="out">تسجيل الخروج</button>`;$('out').onclick=async()=>{await db.auth.signOut();user=null;account()};return}
+$('app').innerHTML='<h2>الدخول</h2><input id="e" type="email" placeholder="البريد الإلكتروني"><input id="p" type="password" placeholder="كلمة السر (8 خانات أو أكثر)"><label><input type="checkbox" id="ok" style="width:auto"> عمري 18 سنة أو أكثر وأوافق: لا محتوى إباحي أو عنيف أو مسيء، ولا نشر للآخرين دون إذنهم.</label><button class="go" id="in">دخول</button><button id="new">حساب جديد</button>';
+const go=async isNew=>{
+const email=$('e').value.trim(),password=$('p').value;
+if(isNew&&!$('ok').checked)return say('يجب الموافقة على الشروط');
+const {data,error}=isNew?await db.auth.signUp({email,password}):await db.auth.signInWithPassword({email,password});
+if(error)return say('خطأ: '+error.message);
+if(!data.session)return say('افتح بريدك لتأكيد الحساب');
+user=data.user;feed();
+};
+$('in').onclick=()=>go(false);$('new').onclick=()=>go(true);
+}
+$('nf').onclick=feed;$('nu').onclick=upload;$('na').onclick=account;
+db.auth.getSession().then(({data})=>{user=data.session?.user||null;feed()});
+</script>
+</body>
+</html>
